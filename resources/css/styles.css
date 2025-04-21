@@ -1,0 +1,28 @@
+.mystyle {
+    font-size:32px;
+    font-weight:bold;
+}
+.addWork {
+    cursor:pointer;
+    color:rgb(12, 78, 201);
+}
+.delWork {
+    font-size: 11px;
+    margin-top: 5px;
+    cursor:pointer;
+}
+.workitem {
+    padding:5px;
+}
+.receivedPayment {
+    padding:5px;
+}
+.result {
+    margin-top:20px;
+}
+.delWorkItem {
+    cursor: pointer;
+}
+.delReceiptLink {
+    cursor: pointer;
+}

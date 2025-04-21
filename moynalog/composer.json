@@ -1,0 +1,11 @@
+{
+    "require": {
+        "shoman4eg/moy-nalog": "^0.5.0",
+        "guzzlehttp/guzzle": "^7.9"
+    },
+    "config": {
+        "allow-plugins": {
+            "php-http/discovery": true
+        }
+    }
+}
