@@ -25,7 +25,13 @@
                                 <input type="text" class="w-100 form-control" v-model="item.price" value="" name="price[]" placeholder="Цена работы">
                             </div>                                
                             <div class="col-md-7 mt-2">
-                                <VueDatePicker :format="localizedFormat" locale="ru" v-model="item.date" name="date[]" placeholder="Укажите дату работы" text-input  ></VueDatePicker>
+                                <VueDatePicker :format="localizedFormat" 
+                                locale="ru" v-model="item.date" 
+                                name="date[]" placeholder="Укажите дату работы"
+                                model-zone="utc"
+                                value-zone="local"
+                                 text-input  ></VueDatePicker>
+                               
                             </div>
                             <div class="col-md-5 mt-3 text-center">
                                 <div v-on:click="delWorkItem(index)" v-if="item.approvedReceiptUuid" class="text-danger delWorkItem">
@@ -40,6 +46,7 @@
         <div class="row">
             <div class="col-md-12 text-center">
                 <button class="btn btn-primary mt-3" @click="addWork">Добавить ещё работу</button>
+                <button type="button" @click="showModal = true"  v-on:click="importCsv" class="btn btn-primary ms-2 mt-3">Импортировать работы из CSV</button>
             </div>
         </div>
     </div>   
@@ -60,11 +67,50 @@
     </div>
 </div>
 <div class="row mt-2">
-    <div class="col-md-12 text-end">        
-        <button type="button" v-on:click="sendNalog" :disabled="isButtonDisabledSendNalog" class="btn btn-primary">Отправить чеки в Мой налог</button>
+    <div class="col-md-12 text-end">                
+        <button type="button" v-on:click="sendNalog" :disabled="isButtonDisabledSendNalog" class="btn btn-primary ms-2">Отправить чеки в Мой налог</button>
         <button type="button" v-on:click="saveReceipt" :disabled="isButtonDisabledSave" class="btn btn-success ms-2">Сохранить чек</button>       
     </div>
 </div>
+
+    <!-- Модальное окно для загрузки CSV -->
+    <div v-if="showModal" class="modal fade show" style="display: block; background: rgba(0,0,0,0.5)">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">Импорт CSV файла</h5>
+            <button type="button" class="btn-close" @click="showModal = false"></button>
+          </div>
+          <div class="modal-body">
+            <div class="mb-3">
+              <label for="csvFile" class="form-label">Выберите CSV файл</label>
+              <input 
+                type="file" 
+                class="form-control" 
+                id="csvFile" 
+                accept=".csv"
+                @change="handleFileUpload"
+                ref="fileInput"
+              >
+              <div v-if="error" class="text-danger mt-2">{{ error }}</div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" @click="showModal = false">Отмена</button>
+            <button 
+              type="button" 
+              class="btn btn-primary" 
+              @click="uploadFile"
+              :disabled="!file || loading"
+            >
+              <span v-if="loading" class="spinner-border spinner-border-sm" role="status"></span>
+              {{ loading ? 'Загрузка...' : 'Загрузить' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
 
 </template>
 <script setup>
@@ -105,7 +151,7 @@ const format = (date) => {
                     {id:1, name:'',price:'',date:'',approvedReceiptUuid:''}
                 ],
                 itemsCount: 1,
-                receivedPayment: '',
+                receivedPayment: 0,
                 resultHTML: '',
                 isButtonDisabledSendNalog: true,
                 isButtonDisabledSave: true,
@@ -117,11 +163,78 @@ const format = (date) => {
                 },
                 newReceipt: true,
                 receiptId: 0,
-            
+                showModal: false,
+                file: null,
+                error: null,
+                loading: false,
                 
             };
         },
-        methods: {
+        methods: { 
+            handleFileUpload(event) {
+                this.error = null;
+                const files = event.target.files;
+                
+                if (files.length === 0) {
+                    return;
+                }
+                
+                const file = files[0];
+                const fileName = file.name;
+                const fileExt = fileName.split('.').pop().toLowerCase();
+                
+                if (fileExt !== 'csv') {
+                    this.error = 'Пожалуйста, выберите файл с расширением .csv';
+                    this.file = null;
+                    return;
+                }
+                
+                this.file = file;
+            },
+            async uploadFile() {
+                if (!this.file) {
+                    this.error = 'Пожалуйста, выберите файл';
+                    return;
+                }
+                
+                this.loading = true;
+                
+                const formData = new FormData();
+                formData.append('csv_file', this.file);
+                formData.append('receipt_title', this.receiptTitle);
+                formData.append('received_payment', this.receivedPayment);
+                
+                try {
+                    const response = await axios.post('/import-csv', formData, {
+                    headers: {
+                        'Content-Type': 'multipart/form-data'
+                    }
+                    });
+                    
+                    this.$emit('csv-imported', response.data);
+
+                    this.newReceipt = true;
+                    this.receiptId = response.data.receiptId;                        
+                    var getReceptData = response.data;
+                    
+                    this.items = getReceptData.data.data;
+                    //this.receiptId = getReceptData.id;
+                    this.receiptTitle = getReceptData.data.receiptTitle;
+                    this.sendData.receiptTitle = getReceptData.data.receiptTitle;
+                    //this.receivedPayment = getReceptData.receivedPayment;
+                    //console.log(getReceptData.data.receiptTitle);
+                    console.log(this.sendData);
+
+                    this.showModal = false;
+                    this.file = null;
+                    this.$refs.fileInput.value = '';
+                } catch (error) {
+                    this.error = error.response?.data?.message || 'Произошла ошибка при загрузке файла';
+                    console.error('Error uploading CSV:', error);
+                } finally {
+                    this.loading = false;
+                }
+            },            
             addWork() {
                 this.itemsCount++;
                 this.items.push({id: this.itemsCount, name: '', price: '',date:'',approvedReceiptUuid:''});                
@@ -183,7 +296,7 @@ const format = (date) => {
                         //document.location = '/receipt/'+response.data.receiptId;                   
                     }
                 });
-            },  
+            }, 
             delWorkItem(itemIndex) {
                 if (this.items[itemIndex].approvedReceiptUuid != undefined)
                 {
@@ -208,7 +321,7 @@ const format = (date) => {
                     }
                 }
             }
-        }, 
+        },
         computed: {
             nalogresult() {
                 var resultText = '';
