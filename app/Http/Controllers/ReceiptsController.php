@@ -6,6 +6,10 @@ use Carbon\Carbon;
 use Carbon\CarbonZone;
 use Shoman4eg\Nalog\ApiClient;
 use App\Models\Receipt;
+use League\Csv\Reader;
+use League\Csv\CharsetConverter;
+use League\Csv\Exception;
+use Illuminate\Support\Str;
 
 class ReceiptsController extends Controller
 {
@@ -13,6 +17,142 @@ class ReceiptsController extends Controller
     public function __construct()
     {
         $this->middleware('auth');
+    }
+
+    public function convertDateFormat($inputDate)
+    {
+        try {
+            $cleanedDate = Str::of($inputDate)->trim()->toString();
+            
+            // Парсим дату без принудительного перевода в UTC
+            $date = Carbon::parse($cleanedDate);
+            
+            // Форматируем в ISO 8601, но без указания временной зоны (Z)
+            return $date->format('Y-m-d\TH:i:s.000'); // Убрали \Z
+            
+        } catch (\Exception $e) {
+            // Возвращаем текущую дату в локальном времени
+            return now()->format('Y-m-d\TH:i:s.000');
+        }
+    }
+
+    public function import(Request $request)
+    {
+        $request->validate([
+            'csv_file' => 'required|file|mimes:csv,txt',
+            'receipt_title' => 'required|string',
+            'received_payment' => 'sometimes|numeric',
+        ]);
+
+        try {
+            $file = $request->file('csv_file');
+            $filePath = $file->getPathname();
+            
+            // Преобразуем файл в UTF-8 если нужно
+            $this->convertFileToUtf8($filePath);
+            
+            $csv = Reader::createFromPath($filePath, 'r');
+            
+            // Автоопределение разделителя
+            $delimiter = $this->detectDelimiter($filePath, ["\t", ",", ";"]);
+            $csv->setDelimiter($delimiter);
+            
+            // Конвертер кодировки для CSV
+            $charsetConverter = (new CharsetConverter())
+                ->inputEncoding('UTF-8')
+                ->outputEncoding('UTF-8');
+            $csv->addFormatter($charsetConverter);
+            
+            $csv->setHeaderOffset(0);
+
+            // Проверяем наличие необходимых колонок
+            $headers = array_map('mb_strtolower', $csv->getHeader());
+            $requiredColumns = ['дата', 'описание', 'сумма'];
+            
+            foreach ($requiredColumns as $column) {
+                if (!in_array($column, $headers)) {
+                    throw new \Exception("Отсутствует обязательная колонка: {$column}");
+                }
+            }
+
+            $records = $csv->getRecords();
+            $filteredData = [];
+            $id = 1;
+
+            foreach ($records as $record) {
+                $normalizedRecord = array_change_key_case($record, CASE_LOWER);
+                
+                $description = $normalizedRecord['Описание'] ?? '';
+                if (str_contains($description, 'Вывод на карту') || 
+                    str_contains($description, 'Вывод на yescrow')) {
+                    continue;
+                }
+
+                $name = $this->extractOrderName($description);
+                $date =  $this->convertDateFormat($normalizedRecord['Дата']);
+            
+
+                if ($name != '' && number_format($normalizedRecord['Сумма'] ?? 0, 2, '.', '') != '0.00' )
+                {
+                    $filteredData[] = [
+                        'id' => $id++,
+                        'name' => $name,
+                        'price' => number_format($normalizedRecord['Сумма'] ?? 0, 2, '.', ''),
+                        'date' => $date,
+                    ];
+                }
+            }
+
+            return response()->json([
+                'data' => [
+                    'data' => $filteredData,
+                    'receivedPayment' => $request->input('received_payment', 0),
+                    'receiptTitle' => $request->receipt_title,
+                ],
+                'receiptType' => false,
+                'receiptId' => 0
+            ]);
+
+        } catch (Exception $e) {
+            return response()->json([
+                'message' => 'Ошибка обработки CSV файла: ' . $e->getMessage()
+            ], 400);
+        }
+    }
+
+    private function extractOrderName(string $description): string
+    {
+        if (preg_match('/заказ "(.*?)"/u', $description, $matches)) {
+            return $matches[1];
+        }
+        
+        return $description;
+    }
+
+    private function detectDelimiter($filePath, $delimiters)
+    {
+        $file = new \SplFileObject($filePath);
+        $firstLine = $file->fgets();
+        $file = null;
+        
+        foreach ($delimiters as $delimiter) {
+            if (substr_count($firstLine, $delimiter) > 0) {
+                return $delimiter;
+            }
+        }
+        
+        return "\t";
+    }
+
+    private function convertFileToUtf8($filePath)
+    {
+        $fileContent = file_get_contents($filePath);
+        $encoding = mb_detect_encoding($fileContent, ['UTF-8', 'Windows-1251', 'ISO-8859-1'], true);
+        
+        if ($encoding !== 'UTF-8') {
+            $fileContent = mb_convert_encoding($fileContent, 'UTF-8', $encoding);
+            file_put_contents($filePath, $fileContent);
+        }
     }
 
     public function get()
@@ -32,12 +172,12 @@ class ReceiptsController extends Controller
     {
         return view('moynalog',['id' => $id]);
     }
-
+ 
     public function add()
     {
         return view('moynalog',['id' => 0]);
     }
-
+  
     public function delReceipt($id)
     {
         $receipt = Receipt::where('id', $id)->first();
@@ -64,8 +204,10 @@ class ReceiptsController extends Controller
             $receoptId = $receipt->id;
             
             return response()->json(["status" => true, "receiptId" => $receoptId, "action" => "insert"]);
+
         } else {
-            $receipt = Receipt::find($request->input('receiptId'));           
+            
+            $receipt = Receipt::find($request->input('receiptId'));                       
             $receipt->title = $request->input('data')['receiptTitle'];
             $receipt->id_user = $user['id'];
             $receipt->receivedPayment = $request->input('data')['receivedPayment'];
@@ -137,7 +279,6 @@ class ReceiptsController extends Controller
         //date_default_timezone_set('Europe/Moscow');
 
         
-
         require_once('moynalog/vendor/autoload.php');
         $user = auth()->user();
                
