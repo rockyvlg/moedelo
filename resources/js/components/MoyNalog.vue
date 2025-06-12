@@ -183,7 +183,7 @@ const format = (date) => {
                         //document.location = '/receipt/'+response.data.receiptId;                   
                     }
                 });
-            }, 
+            },  
             delWorkItem(itemIndex) {
                 if (this.items[itemIndex].approvedReceiptUuid != undefined)
                 {
