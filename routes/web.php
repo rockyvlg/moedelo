@@ -13,7 +13,7 @@ use App\Http\Controllers\ReceiptsController;
 | be assigned to the "web" middleware group. Make something great!
 |
 */
- 
+
 Route::get('/', function () {
     return view('welcome');
 });
@@ -25,7 +25,7 @@ Route::post('/get-receipts', [ReceiptsController::class, 'get'])->name('get-rece
 Route::post('/get-receipt', [ReceiptsController::class, 'getData'])->name('get-receipt');
 Route::get('/del-receipt/{id}', [ReceiptsController::class, 'delReceipt'])->name('delReceipt');
 Route::get('/delReceiptItem/{id}', [ReceiptsController::class, 'delReceiptItem'])->name('delReceiptItem');
-
+Route::post('/import-csv', [ReceiptsController::class, 'import']);
 Route::get('/add-receipt', [ReceiptsController::class, 'add'])->name('add-receipt');
 Route::get('/receipt/{id}', [ReceiptsController::class, 'edit'])->name('edit-receipt');
 Route::match(['get', 'post'],'/save-receipt', [ReceiptsController::class, 'save'])->name('save-receipt');
