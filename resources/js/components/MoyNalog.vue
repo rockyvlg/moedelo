@@ -208,7 +208,7 @@ const format = (date) => {
                     }
                 }
             }
-        },
+        }, 
         computed: {
             nalogresult() {
                 var resultText = '';
