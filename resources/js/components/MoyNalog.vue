@@ -88,10 +88,14 @@
                 type="file" 
                 class="form-control" 
                 id="csvFile" 
-                accept=".csv"
+                accept=".csv,.xlsx,.xls,.txt"
                 @change="handleFileUpload"
                 ref="fileInput"
               >
+
+
+<p class="text-sm text-gray-500">Поддерживаемые форматы: CSV, XLSX, XLS</p>
+
               <div v-if="error" class="text-danger mt-2">{{ error }}</div>
             </div>
           </div>
@@ -183,7 +187,7 @@ const format = (date) => {
                 const fileName = file.name;
                 const fileExt = fileName.split('.').pop().toLowerCase();
                 
-                if (fileExt !== 'csv') {
+                if (fileExt !== 'csv' && fileExt !== 'xlsx' && fileExt !== 'xls') {
                     this.error = 'Пожалуйста, выберите файл с расширением .csv';
                     this.file = null;
                     return;

@@ -10,6 +10,9 @@ use League\Csv\Reader;
 use League\Csv\CharsetConverter;
 use League\Csv\Exception;
 use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
+
 
 class ReceiptsController extends Controller
 {
@@ -36,89 +39,182 @@ class ReceiptsController extends Controller
         }
     }
 
-    public function import(Request $request)
-    {
-        $request->validate([
-            'csv_file' => 'required|file|mimes:csv,txt',
-            'receipt_title' => 'required|string',
-            'received_payment' => 'sometimes|numeric',
+public function import(Request $request)
+{
+    $request->validate([
+        'csv_file' => 'required|file|mimes:xlsx,xls,csv,txt',
+        'receipt_title' => 'required|string',
+        'received_payment' => 'sometimes|numeric',
+    ]);
+
+    try {
+        $file = $request->file('csv_file');
+        $extension = strtolower($file->getClientOriginalExtension());
+        
+        if (in_array($extension, ['xlsx', 'xls'])) {
+            $filteredData = $this->processXlsxFile($file);
+        } else {
+            $filteredData = $this->processCsvFile($file);
+        }
+       
+
+        return response()->json([
+            'data' => [
+                'data' => $filteredData,
+                'receivedPayment' => $request->input('received_payment', 0),
+                'receiptTitle' => $request->receipt_title,
+            ],
+            'receiptType' => false,
+            'receiptId' => 0
         ]);
 
-        try {
-            $file = $request->file('csv_file');
-            $filePath = $file->getPathname();
-            
-            // Преобразуем файл в UTF-8 если нужно
-            $this->convertFileToUtf8($filePath);
-            
-            $csv = Reader::createFromPath($filePath, 'r');
-            
-            // Автоопределение разделителя
-            $delimiter = $this->detectDelimiter($filePath, ["\t", ",", ";"]);
-            $csv->setDelimiter($delimiter);
-            
-            // Конвертер кодировки для CSV
-            $charsetConverter = (new CharsetConverter())
-                ->inputEncoding('UTF-8')
-                ->outputEncoding('UTF-8');
-            $csv->addFormatter($charsetConverter);
-            
-            $csv->setHeaderOffset(0);
+    } catch (Exception $e) {
+        return response()->json([
+            'message' => 'Ошибка обработки файла: ' . $e->getMessage()
+        ], 400);
+    }
+}
 
-            // Проверяем наличие необходимых колонок
-            $headers = array_map('mb_strtolower', $csv->getHeader());
-            $requiredColumns = ['дата', 'описание', 'сумма'];
-            
-            foreach ($requiredColumns as $column) {
-                if (!in_array($column, $headers)) {
-                    throw new \Exception("Отсутствует обязательная колонка: {$column}");
-                }
-            }
-
-            $records = $csv->getRecords();
-            $filteredData = [];
-            $id = 1;
-
-            foreach ($records as $record) {
-                $normalizedRecord = array_change_key_case($record, CASE_LOWER);
-                
-                $description = $normalizedRecord['Описание'] ?? '';
-                if (str_contains($description, 'Вывод на карту') || 
-                    str_contains($description, 'Вывод на yescrow')) {
-                    continue;
-                }
-
-                $name = $this->extractOrderName($description);
-                $date =  $this->convertDateFormat($normalizedRecord['Дата']);
-            
-
-                if ($name != '' && number_format($normalizedRecord['Сумма'] ?? 0, 2, '.', '') != '0.00' )
-                {
-                    $filteredData[] = [
-                        'id' => $id++,
-                        'name' => $name,
-                        'price' => number_format($normalizedRecord['Сумма'] ?? 0, 2, '.', ''),
-                        'date' => $date,
-                    ];
-                }
-            }
-
-            return response()->json([
-                'data' => [
-                    'data' => $filteredData,
-                    'receivedPayment' => $request->input('received_payment', 0),
-                    'receiptTitle' => $request->receipt_title,
-                ],
-                'receiptType' => false,
-                'receiptId' => 0
-            ]);
-
-        } catch (Exception $e) {
-            return response()->json([
-                'message' => 'Ошибка обработки CSV файла: ' . $e->getMessage()
-            ], 400);
+private function processXlsxFile($file)
+{
+    // Загружаем файл
+    $spreadsheet = IOFactory::load($file->getPathname());
+    
+    // Получаем второй лист по имени "Пополнение баланса"
+    $sheet = $spreadsheet->getSheetByName('Пополнение баланса');
+    
+    if (!$sheet) {
+        // Если лист не найден по имени, пробуем получить второй лист
+        if ($spreadsheet->getSheetCount() >= 2) {
+            $sheet = $spreadsheet->getSheet(1); // Второй лист (индекс 1)
+        } else {
+            $sheet = $spreadsheet->getActiveSheet(); // Или первый лист
         }
     }
+ 
+    $filteredData = [];
+    $id = 1;
+    
+    // Получаем все данные из листа
+    $data = $sheet->toArray(null, true, true, true); // Возвращает массив с ключами A, B, C...
+
+    // Пропускаем заголовок (первую строку)
+    $firstRow = true;
+    
+    foreach ($data as $row) {
+        if ($firstRow) {
+            $firstRow = false;
+            continue; // Пропускаем заголовок
+        }
+        
+        // Получаем значения из столбцов A, B, C, F
+        $date = $row['A'] ?? '';
+        $description = $row['B'] ?? '';
+        $amount = $row['C'] ?? '';
+        $status = $row['F'] ?? ''; // Столбец F
+        
+        // Пропускаем пустые строки
+        if (empty($date) && empty($description) && empty($amount)) {
+            continue;
+        }
+                
+        $name = $this->extractOrderName($description);
+        
+        // Преобразуем дату из Excel формата если нужно
+        $formattedDate = $this->convertDateFormat($date);
+        
+        // Если дата в числовом формате Excel (например, 45291)
+        if (is_numeric($date) && $date > 25569) {
+            $formattedDate = $this->convertExcelDate($date);
+        }
+        
+        if ($name != '' && number_format($amount ?? 0, 2, '.', '') != '0.00') {
+            $filteredData[] = [
+                'id' => $id++,
+                'name' => $name,
+                'price' => number_format($amount ?? 0, 2, '.', ''),
+                'date' => $formattedDate,
+            ];
+        }
+    }
+
+    
+    
+    return $filteredData;
+}
+
+private function processCsvFile($file)
+{
+    // Старая логика обработки CSV (оставляем без изменений)
+    $filePath = $file->getPathname();
+    
+    // Преобразуем файл в UTF-8 если нужно
+    $this->convertFileToUtf8($filePath);
+    
+    $csv = Reader::createFromPath($filePath, 'r');
+    
+    // Автоопределение разделителя
+    $delimiter = $this->detectDelimiter($filePath, ["\t", ",", ";"]);
+    $csv->setDelimiter($delimiter);
+    
+    // Конвертер кодировки для CSV
+    $charsetConverter = (new CharsetConverter())
+        ->inputEncoding('UTF-8')
+        ->outputEncoding('UTF-8');
+    $csv->addFormatter($charsetConverter);
+    
+    $csv->setHeaderOffset(0);
+
+    // Проверяем наличие необходимых колонок
+    $headers = array_map('mb_strtolower', $csv->getHeader());
+    $requiredColumns = ['дата', 'описание', 'сумма'];
+    
+    foreach ($requiredColumns as $column) {
+        if (!in_array($column, $headers)) {
+            throw new \Exception("Отсутствует обязательная колонка: {$column}");
+        }
+    }
+
+    $records = $csv->getRecords();
+    $filteredData = [];
+    $id = 1;
+
+    foreach ($records as $record) {
+        $normalizedRecord = array_change_key_case($record, CASE_LOWER);
+        
+        $description = $normalizedRecord['Описание'] ?? '';
+        if (str_contains($description, 'Вывод на карту') || 
+            str_contains($description, 'Вывод на yescrow')) {
+            continue;
+        }
+
+        $name = $this->extractOrderName($description);
+        $date = $this->convertDateFormat($normalizedRecord['Дата']);
+
+        if ($name != '' && number_format($normalizedRecord['Сумма'] ?? 0, 2, '.', '') != '0.00') {
+            $filteredData[] = [
+                'id' => $id++,
+                'name' => $name,
+                'price' => number_format($normalizedRecord['Сумма'] ?? 0, 2, '.', ''),
+                'date' => $date,
+            ];
+        }
+    }
+    
+    return $filteredData;
+}
+
+private function convertExcelDate($excelDate)
+{
+    // Конвертация даты из Excel формата
+    if ($excelDate > 60) {
+        $excelDate--;
+    }
+    
+    $unixTimestamp = ($excelDate - 25569) * 86400;
+    return date('Y-m-d', $unixTimestamp);
+}
+
 
     private function extractOrderName(string $description): string
     {
